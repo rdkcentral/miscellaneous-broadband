@@ -75,6 +75,7 @@ typedef struct br_shm_mutex {
 } br_shm_mutex;
 
 int getIfList(bridgeDetails *bridgeInfo);
+void addRepurposedVapToWiFiList(bridgeDetails *bridgeInfo);
 void getCurrentIfList(char *bridge, char *current_if_list);
 
 void removeIfaceFromBridge(bridgeDetails *bridgeInfo,char *current_if_list);

@@ -748,6 +748,120 @@ TEST_F(BridgeUtilsTestFixture, getIfListPsmFail)
     EXPECT_STREQ(bridgeInfo.GreIfList, expectedValue);
 }
 
+TEST_F(BridgeUtilsTestFixture, addRepurposedVapToWiFiListStatusEnabled)
+{
+    InstanceNumber = PRIVATE_LAN;
+    char status[] = "1";
+    const char* members = "wl0.5";
+    EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("repurposed_2g_vap_status"), _, _))
+        .Times(1)
+        .WillOnce(::testing::DoAll(SetArgNPointeeTo<3>(status, sizeof(status)), Return(0)));
+    EXPECT_CALL(*g_psmMock, PSM_Get_Record_Value2(_, _, StrEq("dmsb.l2net.1.Members.OneWiFiRepurposed"), _, _))
+        .Times(1)
+        .WillOnce(::testing::DoAll(SetPsmValueArg4(&members), Return(100)));
+
+    bridgeDetails bridgeInfo;
+    memset(&bridgeInfo, 0, sizeof(bridgeDetails));
+    strcpy(bridgeInfo.WiFiIfList, "wl0.1 wl1.1");
+    addRepurposedVapToWiFiList(&bridgeInfo);
+    EXPECT_STREQ(bridgeInfo.WiFiIfList, "wl0.1 wl1.1 wl0.5");
+}
+
+TEST_F(BridgeUtilsTestFixture, addRepurposedVapToWiFiListAlreadyListed)
+{
+    InstanceNumber = PRIVATE_LAN;
+    char status[] = "1";
+    const char* members = "wl0.5";
+    EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("repurposed_2g_vap_status"), _, _))
+        .Times(1)
+        .WillOnce(::testing::DoAll(SetArgNPointeeTo<3>(status, sizeof(status)), Return(0)));
+    EXPECT_CALL(*g_psmMock, PSM_Get_Record_Value2(_, _, StrEq("dmsb.l2net.1.Members.OneWiFiRepurposed"), _, _))
+        .Times(1)
+        .WillOnce(::testing::DoAll(SetPsmValueArg4(&members), Return(100)));
+
+    bridgeDetails bridgeInfo;
+    memset(&bridgeInfo, 0, sizeof(bridgeDetails));
+    strcpy(bridgeInfo.WiFiIfList, "wl0.1 wl0.5");
+    addRepurposedVapToWiFiList(&bridgeInfo);
+    EXPECT_STREQ(bridgeInfo.WiFiIfList, "wl0.1 wl0.5");
+}
+
+TEST_F(BridgeUtilsTestFixture, addRepurposedVapToWiFiListStatusDisabled)
+{
+    InstanceNumber = PRIVATE_LAN;
+    char status[] = "0";
+    EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("repurposed_2g_vap_status"), _, _))
+        .Times(1)
+        .WillOnce(::testing::DoAll(SetArgNPointeeTo<3>(status, sizeof(status)), Return(0)));
+    EXPECT_CALL(*g_psmMock, PSM_Get_Record_Value2(_, _, _, _, _)).Times(0);
+
+    bridgeDetails bridgeInfo;
+    memset(&bridgeInfo, 0, sizeof(bridgeDetails));
+    strcpy(bridgeInfo.WiFiIfList, "wl0.1 wl1.1");
+    addRepurposedVapToWiFiList(&bridgeInfo);
+    EXPECT_STREQ(bridgeInfo.WiFiIfList, "wl0.1 wl1.1");
+}
+
+TEST_F(BridgeUtilsTestFixture, addRepurposedVapToWiFiListPsmFail)
+{
+    InstanceNumber = PRIVATE_LAN;
+    char status[] = "1";
+    EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("repurposed_2g_vap_status"), _, _))
+        .Times(1)
+        .WillOnce(::testing::DoAll(SetArgNPointeeTo<3>(status, sizeof(status)), Return(0)));
+    EXPECT_CALL(*g_psmMock, PSM_Get_Record_Value2(_, _, StrEq("dmsb.l2net.1.Members.OneWiFiRepurposed"), _, _))
+        .Times(1)
+        .WillOnce(Return(9005));
+
+    bridgeDetails bridgeInfo;
+    memset(&bridgeInfo, 0, sizeof(bridgeDetails));
+    strcpy(bridgeInfo.WiFiIfList, "wl0.1 wl1.1");
+    addRepurposedVapToWiFiList(&bridgeInfo);
+    EXPECT_STREQ(bridgeInfo.WiFiIfList, "wl0.1 wl1.1");
+}
+
+TEST_F(BridgeUtilsTestFixture, getIfListPrivateLanRepurposedVap)
+{
+    InstanceNumber = PRIVATE_LAN;
+    skipMoCA = 0;
+    skipWiFi = 0;
+
+    struct ParamFormatExpectedValue {
+        const char* format;
+        const char* expectedValue;
+    };
+
+    ParamFormatExpectedValue params[] = {
+        {"dmsb.l2net.%d.Name", "brlan0"},
+        {"dmsb.l2net.%d.Vid", "100"},
+        {"dmsb.l2net.%d.Members.Link", "link0"},
+        {"dmsb.l2net.%d.Members.Eth", "eth0"},
+        {"dmsb.l2net.%d.Members.Moca", "moca0"},
+        {"dmsb.l2net.%d.Members.WiFi", "ath0 ath1"},
+        {"dmsb.l2net.%d.Members.OneWiFiRepurposed", "ath8"},
+        {"dmsb.l2net.%d.Members.Gre", ""},
+        {"dmsb.l2net.%d.Members.VirtualParentIfname", ""}
+    };
+
+    for (const auto& param : params) {
+        char paramName[128] = {0};
+        snprintf(paramName, sizeof(paramName), param.format, InstanceNumber);
+        EXPECT_CALL(*g_psmMock, PSM_Get_Record_Value2(_, _, StrEq(paramName), _, _))
+            .Times(1)
+            .WillOnce(::testing::DoAll(SetPsmValueArg4(&param.expectedValue), Return(100)));
+    }
+
+    char status[] = "1";
+    EXPECT_CALL(*g_syseventMock, sysevent_get(_, _, StrEq("repurposed_2g_vap_status"), _, _))
+        .Times(1)
+        .WillOnce(::testing::DoAll(SetArgNPointeeTo<3>(status, sizeof(status)), Return(0)));
+
+    bridgeDetails bridgeInfo;
+    memset(&bridgeInfo, 0, sizeof(bridgeDetails));
+    EXPECT_EQ(0, getIfList(&bridgeInfo));
+    EXPECT_STREQ(bridgeInfo.WiFiIfList, "ath0 ath1 ath8");
+}
+
 TEST_F(BridgeUtilsTestFixture, wait_for_gre_ready)
 {
     char greIf[] = "gre0 gre1";

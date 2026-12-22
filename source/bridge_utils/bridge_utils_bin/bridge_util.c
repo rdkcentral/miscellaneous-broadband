@@ -91,6 +91,10 @@ static char *l2netWiFiMembers = "dmsb.l2net.%d.Members.OneWiFi";
 static char *l2netWiFiMembers = "dmsb.l2net.%d.Members.WiFi";
 #endif
 static char *l2netLinkMembers = "dmsb.l2net.%d.Members.Link";
+/* Repurposed 2.4GHz VAP iface(s); added to the private LAN only while
+ * Device.WiFi.Repurposed2GVap.Status is true (mirrored in sysevent by PandM) */
+static char *l2netWiFiRepurposedMembers = "dmsb.l2net.%d.Members.OneWiFiRepurposed";
+#define REPURPOSED_2G_VAP_STATUS_EVENT "repurposed_2g_vap_status"
 static char *l2netVirualParentIfname = "dmsb.l2net.%d.Members.VirtualParentIfname";
 #if defined (FEATURE_RNDIS_HAL)
 static char *l2netRndisMembers = "dmsb.l2net.%d.Members.Rndis";
@@ -833,6 +837,86 @@ bool create_linux_bridge_api(interact_request *request)
     return false;
 } 
 #endif
+
+static int isIfaceInList(const char *ifList, const char *ifName)
+{
+	char listCopy[IFLIST_SIZE] = {0};
+	char *token = NULL;
+	char *rest = NULL;
+
+	strncpy(listCopy, ifList, sizeof(listCopy)-1);
+	rest = listCopy;
+	while ((token = strtok_r(rest, " ", &rest)))
+	{
+		if ( strcmp(token, ifName) == 0 )
+		{
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/*********************************************************************************************
+
+    caller:  getIfList
+    description :
+			Appends the repurposed 2.4GHz VAP interface(s) to the private LAN WiFi member list
+			when sysevent repurposed_2g_vap_status is "1". Interfaces already listed are skipped,
+			so repeated syncs never add the interface twice.
+***********************************************************************************************/
+
+void addRepurposedVapToWiFiList(bridgeDetails *bridgeInfo)
+{
+	char status[8] = {0};
+	char paramName[128] = {0};
+	char *paramValue = NULL;
+	char members[IFLIST_SIZE] = {0};
+	char *token = NULL;
+	char *rest = NULL;
+	size_t curLen = 0;
+
+	if ( (sysevent_get(syseventfd_vlan, sysevent_token_vlan, REPURPOSED_2G_VAP_STATUS_EVENT, status, sizeof(status)) != 0) ||
+	     (strcmp(status, "1") != 0) )
+	{
+		return;
+	}
+
+	snprintf(paramName, sizeof(paramName), l2netWiFiRepurposedMembers, InstanceNumber);
+	if ( PSM_Get_Record_Value2(bus_handle, g_Subsystem, paramName, NULL, &paramValue) != CCSP_SUCCESS )
+	{
+		bridge_util_log("%s: repurposed vap status is 1 but %s is not available\n", __func__, paramName);
+		return;
+	}
+	if ( paramValue != NULL )
+	{
+		strncpy(members, paramValue, sizeof(members)-1);
+		if ( bus_handle != NULL )
+		{
+			((CCSP_MESSAGE_BUS_INFO *)bus_handle)->freefunc(paramValue);
+			paramValue = NULL;
+		}
+	}
+
+	rest = members;
+	while ((token = strtok_r(rest, " ", &rest)))
+	{
+		if ( isIfaceInList(bridgeInfo->WiFiIfList, token) )
+		{
+			bridge_util_log("%s: %s already in WiFi member list\n", __func__, token);
+			continue;
+		}
+		curLen = strlen(bridgeInfo->WiFiIfList);
+		if ( (curLen + strlen(token) + 2) > sizeof(bridgeInfo->WiFiIfList) )
+		{
+			bridge_util_log("%s: no space to add %s to WiFi member list\n", __func__, token);
+			break;
+		}
+		snprintf(bridgeInfo->WiFiIfList + curLen, sizeof(bridgeInfo->WiFiIfList) - curLen, "%s%s",
+			(curLen > 0) ? " " : "", token);
+		bridge_util_log("%s: repurposed 2.4GHz VAP %s added to WiFi member list, list : %s\n", __func__, token, bridgeInfo->WiFiIfList);
+	}
+}
+
 /*********************************************************************************************
 
     caller:  CreateBrInterface,DeleteBrInterface,SyncBrInterfaces
@@ -1009,6 +1093,11 @@ int getIfList(bridgeDetails *bridgeInfo)
 		     {
 		     		bridge_util_log("%s: psm call failed for %s, ret code %d\n", __func__, paramName, retPsmGet);
 
+		     }
+
+		     if ( InstanceNumber == PRIVATE_LAN )
+		     {
+		     		addRepurposedVapToWiFiList(bridgeInfo);
 		     }
     }
 
