@@ -1513,7 +1513,11 @@ int HandlePostConfigGeneric(bridgeDetails *bridgeInfo,int InstanceNumber)
 			case MESH_BACKHAUL :
                     			if ( BridgeOprInPropgress == CREATE_BRIDGE )
                     			{
-                            			assignIpToBridge(bridgeInfo->bridgeName,MeshBhaulL3Net);
+                                        /* TCXB8-4282: with OVS, IP is set by OvsAgent in the create call */
+										#if !defined(USE_LINUX_BRIDGE)
+										if (ovsEnable != 1)
+										#endif
+											assignIpToBridge(bridgeInfo->bridgeName,MeshBhaulL3Net);
                     			}
 					break;
 
@@ -1615,6 +1619,19 @@ Gateway_Config_t *Allocate_mem_for_Gateway_Config()
 
 }
 
+/* TCXB8-4282: read one PSM string value */
+static void psmGetStr(char *name, char *out, int len)
+{
+	char *val = NULL;
+	if (PSM_Get_Record_Value2(bus_handle, g_Subsystem, name, NULL, &val) == CCSP_SUCCESS)
+	{
+		strncpy(out, val, len - 1);
+		if (bus_handle != NULL)
+		{
+			((CCSP_MESSAGE_BUS_INFO *)bus_handle)->freefunc(val);
+		}
+	}
+}
 
 /*********************************************************************************************
 
@@ -1868,7 +1885,26 @@ OVSACTION:
 				#if !defined(USE_LINUX_BRIDGE)
 				request.ovs_request.table_config.config = (void *) pGwConfig;
 				bridge_util_log("%s : method is : %d  Mode is : %d , if_cmd is %d \n",__FUNCTION__,request.ovs_request.method,request.ovs_request.block_mode,pGwConfig->if_cmd);
+
+				/* TCXB8-4282: pass IP and netmask in the create request, OvsAgent sets them */
+				if ((InstanceNumber == MESH_BACKHAUL) && (type == IF_BRIDGE_BRIDGEUTIL))
+				{
+					char nm[256] = {0};
+					char idx[16] = {0};
+					psmGetStr(MeshBhaulL3Net, idx, sizeof(idx));
+					snprintf(nm, sizeof(nm), l3netIPaddr, atoi(idx));
+					psmGetStr(nm, pGwConfig->inet_addr, sizeof(pGwConfig->inet_addr));
+					snprintf(nm, sizeof(nm), l3netSubnetMask, atoi(idx));
+					psmGetStr(nm, pGwConfig->netmask, sizeof(pGwConfig->netmask));
+					if (pGwConfig->netmask[0] =='\0')
+					{
+						strncpy(pGwConfig->netmask, "255.255.255.0", sizeof(pGwConfig->netmask) -1);
+					}
+					bridge_util_log("%s: inet_addr %s netmask %s\n", __FUNCTION__, pGwConfig->inet_addr, pGwConfig->netmask);
+				}
+
 				#endif
+
 				if( ( ovsEnable  == 0)&&(bridgeUtilEnable == 1 ))
 				{
 					request.gw_config=pGwConfig;
